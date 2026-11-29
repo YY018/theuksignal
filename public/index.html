@@ -23,6 +23,41 @@
     article img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; background: #29233a; }
     select { background: #1b2030; border: 1px solid #444d68; color: white; border-radius: 7px; padding: 10px; }
     [hidden] { display: none !important; }
+    .tabs { display: flex; gap: 8px; margin: 4px 0 20px; }
+    .tabs button { background: #1b2030; color: #bbc3d7; border: 1px solid #444d68; }
+    .tabs button[aria-pressed="true"] { background: #7354d6; color: white; border-color: #7354d6; }
+    #insights h2 { margin: 0; font-size: 1.3rem; }
+    #insights h3 { font-size: 1.05rem; margin: 26px 0 10px; }
+    .ins-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin-top: 14px; }
+    .tile { background: #1a1f2e; border: 1px solid #2e3549; border-radius: 12px; padding: 12px 14px; }
+    .tile .label { color: #9aa2b8; font-size: .82rem; }
+    .tile .value { font-size: 1.7rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .tile .sub { color: #8c93a8; font-size: .75rem; }
+    .best { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+    .best a { display: flex; gap: 10px; padding: 10px; background: #1a1f2e; border: 1px solid #2e3549; border-radius: 12px; text-decoration: none; color: inherit; }
+    .best img { width: 64px; height: 80px; object-fit: cover; border-radius: 8px; background: #29233a; flex: 0 0 64px; }
+    .best .kind { color: #b6a7ff; font-size: .8rem; }
+    .best .headline { font-size: .9rem; margin: 2px 0; overflow-wrap: anywhere; }
+    .best .num { font-weight: 700; font-variant-numeric: tabular-nums; }
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+    .chart { margin: 0; background: #1a1f2e; border: 1px solid #2e3549; border-radius: 12px; padding: 14px; }
+    .chart figcaption { font-weight: 650; margin-bottom: 12px; }
+    .chart figcaption span { display: block; font-weight: 400; color: #9aa2b8; font-size: .8rem; margin-top: 2px; }
+    .bar-row { display: grid; grid-template-columns: 9.5em 1fr 4.5em; align-items: center; gap: 8px; padding: 3px 0; cursor: default; }
+    .bar-row .name { color: #cfd5e6; font-size: .85rem; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bar-row .track { height: 18px; display: flex; align-items: center; border-left: 1px solid #444d68; }
+    .bar-row .bar { height: 14px; background: #9d86ff; border-radius: 0 4px 4px 0; min-width: 0; }
+    .bar-row .num { color: #edf0f7; font-size: .82rem; font-variant-numeric: tabular-nums; }
+    .bar-row.empty .num, .bar-row.empty .name { color: #6c7389; }
+    .bar-row:hover .bar { background: #b6a7ff; }
+    #chart-tip { position: fixed; z-index: 10; pointer-events: none; background: #0b0d14; border: 1px solid #444d68; border-radius: 8px; padding: 8px 10px; font-size: .82rem; line-height: 1.4; max-width: 260px; }
+    .table-wrap { overflow-x: auto; border: 1px solid #2e3549; border-radius: 12px; }
+    #ins-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+    #ins-table th, #ins-table td { padding: 8px 10px; border-bottom: 1px solid #2e3549; text-align: left; white-space: nowrap; }
+    #ins-table td.n, #ins-table th.n { text-align: right; font-variant-numeric: tabular-nums; }
+    #ins-table td.h { white-space: normal; min-width: 260px; }
+    #ins-table th { color: #9aa2b8; font-weight: 600; background: #161a27; }
     #next-post { background: #1a1f2e; border: 1px solid #2e3549; border-radius: 12px; padding: 16px; margin: 0 0 24px; }
     #next-post h2 { margin: 0 0 4px; }
     .post-preview { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -54,6 +89,39 @@
     <button id="save-token">Connect</button>
     <span id="message" role="status"></span>
   </div>
+  <nav class="tabs" aria-label="Dashboard sections">
+    <button data-tab="queue" aria-pressed="true">Posts queue</button>
+    <button data-tab="insights" aria-pressed="false">Insights</button>
+  </nav>
+  <section id="insights" hidden aria-labelledby="insights-title">
+    <div class="ins-head">
+      <h2 id="insights-title">Insights for <span id="ins-account">@theuksignal</span></h2>
+      <div><span id="ins-updated" class="hint"></span> <button id="ins-reload">Reload</button></div>
+    </div>
+    <p id="ins-note" class="hint"></p>
+    <div id="ins-tiles" class="tiles"></div>
+    <h3>Best posts</h3>
+    <div id="ins-best" class="best"></div>
+    <h3>What works</h3>
+    <div class="charts">
+      <figure class="chart">
+        <figcaption>Which topics get the most interaction<span>Average interactions per post (likes, comments, saves and shares)</span></figcaption>
+        <div id="chart-topic"></div>
+      </figure>
+      <figure class="chart">
+        <figcaption>Best time to post (UK time)<span>Average interactions per post, by the hour it was posted</span></figcaption>
+        <div id="chart-hour"></div>
+      </figure>
+    </div>
+    <h3>All posts</h3>
+    <div class="table-wrap">
+      <table id="ins-table">
+        <thead><tr><th>Posted (UK)</th><th>Topic</th><th>Post</th><th class="n">Likes</th><th class="n">Comments</th><th class="n">Reach</th><th class="n">Views</th><th class="n">Saves</th><th class="n">Shares</th><th class="n">Interactions</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div id="chart-tip" hidden></div>
+  </section>
   <section id="next-post" aria-labelledby="next-post-title">
     <h2 id="next-post-title">Next post</h2>
     <p class="hint">Preview what the next scheduled slot will publish. Use Approve and Publish on a story below to post one yourself.</p>
@@ -267,6 +335,117 @@
         button.disabled = false;
       }
     });
+    // ----- Insights -----
+    const fmt = (value, digits = 0) => (value === null || value === undefined ? "—"
+      : Number(value).toLocaleString("en-GB", { maximumFractionDigits: digits, minimumFractionDigits: 0 }));
+    const ukTime = (iso) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+    const tip = document.querySelector("#chart-tip");
+
+    function barChart(container, rows) {
+      const max = Math.max(0, ...rows.map((row) => row.value ?? 0));
+      container.innerHTML = rows.map((row, index) => {
+        const width = max > 0 && row.value ? Math.max(1.5, (row.value / max) * 100) : 0;
+        return `<div class="bar-row${row.posts ? "" : " empty"}" data-i="${index}">
+          <span class="name">${safe(row.label)}</span>
+          <span class="track"><span class="bar" style="width:${width}%"></span></span>
+          <span class="num">${row.posts ? fmt(row.value, 1) : "no posts"}</span>
+        </div>`;
+      }).join("") || `<p class="hint">No posts yet.</p>`;
+      container.querySelectorAll(".bar-row").forEach((element) => {
+        const row = rows[Number(element.dataset.i)];
+        element.addEventListener("mousemove", (event) => {
+          tip.innerHTML = `<strong>${safe(row.label)}</strong><br>${row.posts} post${row.posts === 1 ? "" : "s"}` +
+            (row.posts ? `<br>Avg interactions: ${fmt(row.value, 1)}<br>Avg likes: ${fmt(row.likes, 1)} · Avg comments: ${fmt(row.comments, 1)}` +
+              (row.reach !== null && row.reach !== undefined ? `<br>Avg reach: ${fmt(row.reach, 0)}` : "") : "");
+          tip.hidden = false;
+          tip.style.left = `${Math.min(event.clientX + 14, window.innerWidth - 270)}px`;
+          tip.style.top = `${event.clientY + 14}px`;
+        });
+        element.addEventListener("mouseleave", () => { tip.hidden = true; });
+      });
+    }
+
+    function renderInsights(data) {
+      const t = data.totals;
+      document.querySelector("#ins-account").textContent = `@${data.account.username}`;
+      document.querySelector("#ins-updated").textContent = `Updated ${ukTime(data.fetchedAt)} UK`;
+      const locked = "needs insights permission";
+      const tiles = [
+        ["Posts", t.posts], ["Followers", t.followers], ["Likes", t.likes], ["Comments", t.comments],
+        ["Interactions", t.interactions], ["Reach", t.reach, locked], ["Views", t.views, locked],
+        ["Saves", t.saves, locked], ["Shares", t.shares, locked],
+      ];
+      document.querySelector("#ins-tiles").innerHTML = tiles.map(([label, value, why]) => `
+        <div class="tile"><div class="label">${label}</div><div class="value">${fmt(value)}</div>
+        ${value === null && why ? `<div class="sub">${why}</div>` : ""}</div>`).join("");
+      document.querySelector("#ins-note").textContent = data.insightsAvailable
+        ? ""
+        : "Reach, views, saves and shares need the instagram_manage_insights permission on your Instagram token. Likes, comments and timing work now.";
+
+      const bestCards = [
+        ["Most liked", data.best.mostLiked, "likes", "likes"],
+        ["Most comments", data.best.mostCommented, "comments", "comments"],
+        [data.insightsAvailable ? "Most viewed" : "Most viewed (needs permission)", data.best.mostViewed, data.best.mostViewed?.views != null ? "views" : "reach", data.best.mostViewed?.views != null ? "views" : "reached"],
+        ["Most interactions", data.best.mostInteractions, "interactions", "interactions"],
+      ];
+      document.querySelector("#ins-best").innerHTML = bestCards.map(([kind, post, key, unit]) => post
+        ? `<a href="${safe(post.permalink)}" target="_blank" rel="noopener noreferrer">
+            ${post.image ? `<img src="${safe(post.image)}" alt="">` : ""}
+            <span><span class="kind">${kind}</span><div class="headline">${safe(post.headline)}</div>
+            <span class="num">${fmt(post[key])}</span> ${unit}</span></a>`
+        : `<div class="tile"><div class="label">${kind}</div><div class="sub">No ${unit} yet</div></div>`).join("");
+
+      barChart(document.querySelector("#chart-topic"), data.byTopic.map((row) => ({
+        label: row.key, posts: row.posts, value: row.avgInteractions, likes: row.avgLikes, comments: row.avgComments, reach: row.avgReach,
+      })));
+      const hours = new Map(data.byHour.map((row) => [row.key, row]));
+      // Posting hours (07:00-23:00), widened to include any hour that has posts.
+      const hourRows = [];
+      const firstHour = Math.min(7, ...hours.keys());
+      const lastHour = Math.max(22, ...hours.keys());
+      for (let hour = firstHour; hour <= lastHour; hour += 1) {
+        const row = hours.get(hour);
+        hourRows.push({
+          label: `${String(hour).padStart(2, "0")}:00–${String(hour + 1).padStart(2, "0")}:00`,
+          posts: row?.posts ?? 0, value: row?.avgInteractions ?? null, likes: row?.avgLikes, comments: row?.avgComments, reach: row?.avgReach,
+        });
+      }
+      barChart(document.querySelector("#chart-hour"), hourRows);
+
+      document.querySelector("#ins-table tbody").innerHTML = data.posts.map((post) => `<tr>
+        <td>${ukTime(post.timestamp)}</td><td>${safe(post.topic)}</td>
+        <td class="h"><a href="${safe(post.permalink)}" target="_blank" rel="noopener noreferrer">${safe(post.headline)}</a></td>
+        <td class="n">${fmt(post.likes)}</td><td class="n">${fmt(post.comments)}</td><td class="n">${fmt(post.reach)}</td>
+        <td class="n">${fmt(post.views)}</td><td class="n">${fmt(post.saves)}</td><td class="n">${fmt(post.shares)}</td>
+        <td class="n">${fmt(post.interactions)}</td></tr>`).join("") || `<tr><td colspan="10">No posts yet.</td></tr>`;
+    }
+
+    async function loadInsights(refresh = false) {
+      message.textContent = "Loading Instagram insights…";
+      message.className = "";
+      try {
+        renderInsights(await api(`/api/insights${refresh ? "?refresh=1" : ""}`));
+        message.textContent = "";
+      } catch (error) {
+        message.textContent = error.message;
+        message.className = "error";
+      }
+    }
+
+    let insightsLoaded = false;
+    document.querySelectorAll(".tabs button").forEach((button) => button.addEventListener("click", () => {
+      const tab = button.dataset.tab;
+      document.querySelectorAll(".tabs button").forEach((other) => other.setAttribute("aria-pressed", String(other === button)));
+      document.querySelector("#insights").hidden = tab !== "insights";
+      document.querySelector("#next-post").hidden = tab !== "queue";
+      grid.hidden = tab !== "queue";
+      if (tab === "insights" && !insightsLoaded) {
+        insightsLoaded = true;
+        loadInsights();
+      }
+    }));
+    document.querySelector("#ins-reload").addEventListener("click", () => loadInsights(true));
+
     if (tokenInput.value) load();
   </script>
 </body>

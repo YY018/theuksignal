@@ -12,6 +12,7 @@ import { buildPost } from "./post.js";
 import { refreshTrends } from "./pipeline.js";
 import { startNgrokTunnel } from "./tunnel.js";
 import { feedsFromEnv } from "./feeds.js";
+import { fetchInsights, summarizeInsights } from "./insights.js";
 import { createClaudeSummarizer, createOllamaSummarizer } from "./summary.js";
 import { createLinkPagePublisher } from "./linkpage.js";
 import { createAutoPublisher, SCHEDULE_CRON, SLOTS } from "./scheduler.js";
@@ -138,6 +139,22 @@ app.get("/api/status", (_req, res) => res.json({
     ),
   },
 }));
+
+// Instagram analytics (cached for 10 minutes; ?refresh=1 reloads).
+let insightsCache = null;
+app.get("/api/insights", async (req, res) => {
+  try {
+    const fresh = insightsCache && Date.now() - insightsCache.at < 10 * 60_000;
+    if (!fresh || req.query.refresh === "1") {
+      const raw = await fetchInsights({ config });
+      insightsCache = { at: Date.now(), data: summarizeInsights(raw, { timeZone: config.scheduleTimeZone }) };
+    }
+    res.json(insightsCache.data);
+  } catch (error) {
+    console.error("Insights failed:", error);
+    res.status(502).json({ error: `Could not load Instagram insights: ${error.message}` });
+  }
+});
 
 app.get("/api/settings", (_req, res) => res.json({
   googleTrendsRegion: config.googleTrends.region,
