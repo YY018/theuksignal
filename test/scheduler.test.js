@@ -116,9 +116,9 @@ test("interval posting: every 15 minutes from 07:00 to 23:00 UK, rotating topics
   assert.equal(first.due, true);
   assert.equal(first.key, "interval-2026-11-29T07:00");
   assert.deepEqual(first.tracks, ["uk_politics", "football", "google_trends", "europe", "celtic", "tech"]);
-  // Under 10 minutes after the last post: wait; 10+ minutes: post (a run publishes ~2 minutes after its trigger).
-  assert.equal(decideIntervalPost({ now: at("2026-11-29T12:09:00Z"), lastPublishedAt: "2026-11-29T12:00:00Z" }).due, false);
-  assert.equal(decideIntervalPost({ now: at("2026-11-29T12:12:00Z"), lastPublishedAt: "2026-11-29T12:00:00Z" }).due, true);
+  // Under 7 minutes after the last post: wait; 7+ minutes: post (publishing lands 2-5 minutes into a run).
+  assert.equal(decideIntervalPost({ now: at("2026-11-29T12:06:00Z"), lastPublishedAt: "2026-11-29T12:00:00Z" }).due, false);
+  assert.equal(decideIntervalPost({ now: at("2026-11-29T12:07:00Z"), lastPublishedAt: "2026-11-29T12:00:00Z" }).due, true);
   const next = decideIntervalPost({ now: at("2026-11-29T12:13:00Z"), lastPublishedAt: "2026-11-29T12:00:00Z", lastTrack: "europe" });
   assert.equal(next.due, true);
   assert.deepEqual(next.tracks, ["celtic", "tech", "uk_politics", "football", "google_trends", "europe"]);
@@ -229,4 +229,40 @@ test("GitHub runs skip live blogs and stories without a 4-6 paragraph descriptio
   assert.equal(statuses.get("live"), "skipped");
   assert.equal(statuses.get("short"), "skipped");
   assert.equal(statuses.get("good"), "published");
+});
+
+test("when a topic's stories cannot get a description, the run falls back to the next topic", async () => {
+  const built = [];
+  const settings = new Map();
+  const run = createAutoPublisher({
+    config: { scheduleTimeZone: "Europe/London" },
+    store: {
+      startScheduleSlot() { return true; },
+      getScheduleSlot() { return { status: "publishing" }; },
+      updateScheduleSlot() {},
+      getPostCandidates(track) {
+        if (track === "google_trends") return [{ id: "t1", title: "tottenham", sources: [] }, { id: "t2", title: "spurs", sources: [] }];
+        if (track === "europe") return [{ id: "e1", title: "EU summit", sources: [] }];
+        return [];
+      },
+      setStatus() {},
+      setPublished() {},
+      setSetting(key, value) { settings.set(key, value); },
+    },
+    assetsDirectory: "unused",
+    findSlot: () => ({ key: "k", track: "google_trends", tracks: ["google_trends", "europe", "celtic"] }),
+    refresh: async () => ({ errors: [] }),
+    requireLongSummary: true,
+    build: async ({ story }) => {
+      built.push(story.id);
+      return story.id.startsWith("t")
+        ? { storyId: story.id, summaryOk: false, summaryParagraphs: 0, errors: [] }
+        : { storyId: story.id, summaryOk: true, summaryParagraphs: 5, imagePath: "/assets/x.jpg", caption: "c", errors: [] };
+    },
+    publish: async () => "media-1",
+  });
+  const result = await run();
+  assert.equal(result.storyId, "e1");
+  assert.deepEqual(built, ["t1", "t2", "e1"]);
+  assert.equal(settings.get("lastTrack"), "europe");
 });

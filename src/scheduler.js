@@ -73,9 +73,10 @@ export const TRACK_ROTATION = SLOTS.map((slot) => slot.track);
  */
 export function decideIntervalPost({
   now, timeZone = "Europe/London", lastPublishedAt = null, lastTrack = null, postedLast24h = 0,
-  // The gap is measured from the last *publish*, which happens ~2 minutes into a run, so a trigger
-  // 15 minutes after the previous one sees only ~13 minutes; 5 minutes of tolerance keeps every trigger due.
-  intervalMinutes = 15, toleranceMinutes = 5, startHour = 7, endHour = 23, dailyCap = 90,
+  // The gap is measured from the last *publish*, which happens 2-5 minutes into a run, and triggers arrive up
+  // to a minute late, so a trigger 15 minutes after the previous one can see only ~9 minutes. Posting when
+  // 7+ minutes have passed keeps every trigger due while still preventing two posts minutes apart.
+  intervalMinutes = 15, toleranceMinutes = 8, startHour = 7, endHour = 23, dailyCap = 90,
 }) {
   const values = zonedParts(now, timeZone);
   const hour = Number(values.hour);
@@ -113,7 +114,8 @@ export function createAutoPublisher({
   useAgent = false,
   beforePublish = null, // e.g. upload the image somewhere public before Instagram fetches it
   requireLongSummary = false, // only post stories with a 4-6 paragraph description
-  maxStoryAttempts = 3,
+  maxStoryAttempts = 6,
+  storyTimeBudgetMs = 10 * 60_000, // stop trying more stories after this long
 }) {
   return async function runCurrentSlot() {
     const currentTime = now();
@@ -132,18 +134,22 @@ export function createAutoPublisher({
       // Candidate stories, topic by topic in rotation order. Live blogs are never posted (they cannot be
       // summarised reliably).
       const isLiveBlog = (story) => (story.sources || []).some((source) => /\/live\//.test(source.url || ""));
-      let candidates = [];
+      // Up to 3 stories per topic, topics in rotation order (prepared stories first within a topic). With
+      // requireLongSummary, later topics are fallbacks when a topic's stories cannot get a description.
+      const candidates = [];
+      const seen = new Set();
       for (const track of slot.tracks ?? [slot.track]) {
         const found = store.getPostCandidates(track, 6, { region: config.googleTrends?.region });
         for (const story of found.filter(isLiveBlog)) store.setStatus(story.id, "skipped");
-        candidates = found.filter((story) => !isLiveBlog(story));
-        if (candidates.length) {
-          slot.track = track;
-          break;
+        const usable = found.filter((story) => !isLiveBlog(story) && !seen.has(story.id)).slice(0, 3);
+        const ordered = [...usable.filter((story) => story.prepared_at), ...usable.filter((story) => !story.prepared_at)];
+        for (const story of ordered) {
+          seen.add(story.id);
+          candidates.push({ story, track });
         }
+        if (!requireLongSummary && candidates.length) break;
       }
-      candidates = [...candidates.filter((candidate) => candidate.prepared_at), ...candidates.filter((candidate) => !candidate.prepared_at)];
-      let story = candidates[0];
+      let story = candidates[0]?.story;
       if (!story) {
         const detail = refreshResult.errors.join("; ") || "No fresh story was available for this source.";
         store.updateScheduleSlot(slot.key, { status: "waiting", error: detail }, now().toISOString());
@@ -152,10 +158,14 @@ export function createAutoPublisher({
       }
 
       // With requireLongSummary (GitHub runs), a story whose 4-6 paragraph description cannot be written is
-      // skipped and the next candidate is tried (up to maxStoryAttempts).
+      // skipped and the next candidate is tried: up to maxStoryAttempts stories, within storyTimeBudgetMs,
+      // so the run finishes before the next 15-minute trigger.
       let post = null;
-      for (const candidate of candidates.slice(0, requireLongSummary ? maxStoryAttempts : 1)) {
+      const deadline = now().getTime() + storyTimeBudgetMs;
+      for (const { story: candidate, track } of candidates.slice(0, requireLongSummary ? maxStoryAttempts : 1)) {
+        if (post === null && candidate !== candidates[0].story && now().getTime() > deadline) break;
         story = candidate;
+        slot.track = track;
         store.setStatus(story.id, "publishing");
         store.updateScheduleSlot(slot.key, { status: "publishing", storyId: story.id }, now().toISOString());
         try {

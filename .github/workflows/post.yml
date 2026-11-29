@@ -3,7 +3,7 @@ name: Post to Instagram
 # Posts every 15 minutes from 07:00 to 23:00 UK time (about 64 a day), rotating topics: UK politics,
 # football, trending, EU & Russia, Scotland & Ireland, tech. GitHub schedules use UTC and often start
 # late, so this checks every 15 minutes from 06:00 to 22:59 UTC (covers GMT and BST); the app decides in
-# UK time, posts only if 10+ minutes have passed since the last post, and stops at 90 posts in 24 hours.
+# UK time, posts only if 7+ minutes have passed since the last post, and stops at 90 posts in 24 hours.
 on:
   schedule:
     - cron: "2,17,32,47 6-22 * * *"
