@@ -89,10 +89,12 @@ export function decideIntervalPost({
   }
   const quarter = String(Math.floor(Number(values.minute) / 15) * 15).padStart(2, "0");
   const start = (TRACK_ROTATION.indexOf(lastTrack) + 1) % TRACK_ROTATION.length;
+  const tracks = [...TRACK_ROTATION.slice(start), ...TRACK_ROTATION.slice(0, start)];
   return {
     due: true,
     key: `interval-${values.year}-${values.month}-${values.day}T${values.hour}:${quarter}`,
-    tracks: [...TRACK_ROTATION.slice(start), ...TRACK_ROTATION.slice(0, start)],
+    track: tracks[0], // recorded with the slot; replaced by the topic actually posted
+    tracks,
     timeZone,
   };
 }

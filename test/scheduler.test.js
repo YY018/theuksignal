@@ -154,3 +154,38 @@ test("an interval run tries topics in rotation order and remembers the one it po
   assert.deepEqual(asked, ["celtic", "tech", "football"]);
   assert.equal(settings.get("lastTrack"), "football");
 });
+
+test("an interval run works against the real database (slot record, posting stats, rotation memory)", async (t) => {
+  const fs = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { createStore } = await import("../src/store.js");
+  const { decideIntervalPost } = await import("../src/scheduler.js");
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "interval-"));
+  const store = createStore(path.join(directory, "t.sqlite"));
+  t.after(async () => {
+    store.close();
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const now = new Date();
+  store.saveStory({
+    id: "goal", title: "Arsenal win the derby", category: "Football", score: 1, createdAt: now.toISOString(),
+    updatedAt: now.toISOString(), caption: "c", imagePath: "",
+    sources: [{ kind: "news", topic: "football", publishedAt: now.toISOString(), url: "https://x.example/1" }],
+  });
+  const run = createAutoPublisher({
+    config: { scheduleTimeZone: "Europe/London" },
+    store,
+    assetsDirectory: "unused",
+    findSlot: () => decideIntervalPost({ now: new Date("2026-11-29T12:02:00Z"), ...store.postingStats(), lastTrack: "uk_politics" }),
+    refresh: async () => ({ errors: [] }),
+    build: async () => ({ imagePath: "/assets/x.jpg", caption: "c", errors: [] }),
+    publish: async () => "media-1",
+  });
+  const result = await run();
+  assert.equal(result.status, "published");
+  assert.equal(result.storyId, "goal");
+  assert.equal(store.getSetting("lastTrack"), "football");
+  assert.equal(store.postingStats().postedLast24h, 1);
+  assert.equal(store.getScheduleSlot("interval-2026-11-29T12:00").track, "football");
+});
