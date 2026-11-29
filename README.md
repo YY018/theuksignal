@@ -65,7 +65,7 @@ The `media` and `state` branches are replaced by a single commit each run, so th
 
 ### Reliable 15-minute triggers (cron-job.org)
 
-GitHub's own scheduler is often late or skips runs, so an external timer (cron-job.org, free) also starts the workflow every 15 minutes through the GitHub API. The app's rules (07:00-23:00 UK, at least 13 minutes between posts, 90 a day) make extra or duplicate triggers harmless.
+GitHub's own scheduler is often late or skips runs, so an external timer (cron-job.org, free) also starts the workflow every 15 minutes through the GitHub API. The app's rules (07:00-23:00 UK, at least 10 minutes between posts, 90 a day) make extra or duplicate triggers harmless.
 
 - GitHub token: fine-grained, repository `theuksignal` only, permission **Actions: Read and write** (nothing else).
 - cron-job.org job: `POST https://api.github.com/repos/YY018/theuksignal/actions/workflows/post.yml/dispatches`, every 15 minutes, headers `Accept: application/vnd.github+json`, `Authorization: Bearer <token>`, `X-GitHub-Api-Version: 2022-11-28`, `Content-Type: application/json`, body `{"ref":"main","inputs":{"dry_run":"false"}}`. GitHub answers `204 No Content` on success.
