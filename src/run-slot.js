@@ -130,4 +130,6 @@ if (!dryRun && repository) {
   });
   console.log(`[${seconds()}] Database saved to the state branch.`);
 }
-if (failure) process.exit(1);
+// Exit explicitly: the feed reader keeps network connections open, which would otherwise keep this
+// process (and the GitHub runner) idle for minutes after the work is done.
+process.exit(failure ? 1 : 0);
