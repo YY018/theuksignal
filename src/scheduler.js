@@ -73,7 +73,9 @@ export const TRACK_ROTATION = SLOTS.map((slot) => slot.track);
  */
 export function decideIntervalPost({
   now, timeZone = "Europe/London", lastPublishedAt = null, lastTrack = null, postedLast24h = 0,
-  intervalMinutes = 15, toleranceMinutes = 2, startHour = 7, endHour = 23, dailyCap = 90,
+  // The gap is measured from the last *publish*, which happens ~2 minutes into a run, so a trigger
+  // 15 minutes after the previous one sees only ~13 minutes; 5 minutes of tolerance keeps every trigger due.
+  intervalMinutes = 15, toleranceMinutes = 5, startHour = 7, endHour = 23, dailyCap = 90,
 }) {
   const values = zonedParts(now, timeZone);
   const hour = Number(values.hour);

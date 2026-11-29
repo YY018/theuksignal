@@ -116,8 +116,9 @@ test("interval posting: every 15 minutes from 07:00 to 23:00 UK, rotating topics
   assert.equal(first.due, true);
   assert.equal(first.key, "interval-2026-11-29T07:00");
   assert.deepEqual(first.tracks, ["uk_politics", "football", "google_trends", "europe", "celtic", "tech"]);
-  // 10 minutes after the last post: wait; 13+ minutes: post (GitHub runs start a little late).
-  assert.equal(decideIntervalPost({ now: at("2026-11-29T12:10:00Z"), lastPublishedAt: "2026-11-29T12:00:00Z" }).due, false);
+  // Under 10 minutes after the last post: wait; 10+ minutes: post (a run publishes ~2 minutes after its trigger).
+  assert.equal(decideIntervalPost({ now: at("2026-11-29T12:09:00Z"), lastPublishedAt: "2026-11-29T12:00:00Z" }).due, false);
+  assert.equal(decideIntervalPost({ now: at("2026-11-29T12:12:00Z"), lastPublishedAt: "2026-11-29T12:00:00Z" }).due, true);
   const next = decideIntervalPost({ now: at("2026-11-29T12:13:00Z"), lastPublishedAt: "2026-11-29T12:00:00Z", lastTrack: "europe" });
   assert.equal(next.due, true);
   assert.deepEqual(next.tracks, ["celtic", "tech", "uk_politics", "football", "google_trends", "europe"]);
