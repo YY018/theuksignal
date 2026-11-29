@@ -23,10 +23,10 @@ test("reads the article and asks the local model for a summary; uses the feed te
   const fetchImpl = async (url, options) => {
     if (String(url).endsWith("/api/chat")) {
       prompts.push(JSON.parse(options.body).messages[0].content);
-      return { ok: true, json: async () => ({ message: { content: JSON.stringify({ paragraphs: ["A clear two sentence summary of the story. It explains what happened.", "The second paragraph gives the background to the story in one sentence.", "The third paragraph says what is expected to happen next week."] }) } }) };
+      return { ok: true, json: async () => ({ message: { content: JSON.stringify({ paragraphs: ["A clear two sentence summary of the story. It explains what happened.", "The second paragraph gives the background to the story in one sentence.", "The third paragraph says who is involved and what they have said so far.", "The fourth paragraph says what is expected to happen next week."] }) } }) };
     }
     if (String(url).includes("blocked")) return { ok: false, status: 403 };
-    return { ok: true, text: async () => `<article>${paragraph(1)}${paragraph(2)}${paragraph(3)}</article>` };
+    return { ok: true, text: async () => `<article>${[1, 2, 3, 4, 5, 6, 7].map(paragraph).join("")}</article>` };
   };
   const summarizer = createOllamaSummarizer({ model: "llama3.2:3b", fetchImpl });
 
@@ -35,11 +35,12 @@ test("reads the article and asks the local model for a summary; uses the feed te
   });
   assert.equal(fromPage.source, "article");
   assert.match(fromPage.summary, /two sentence summary/);
-  assert.equal(fromPage.summary.split("\n\n").length, 3);
+  assert.equal(fromPage.summary.split("\n\n").length, 4);
+  assert.equal(fromPage.paragraphs, 4);
   assert.match(prompts[0], /Paragraph 1 of the article/);
 
   const fromFeed = await summarizeStory({
-    article: { headline: "Headline", url: "https://news.example/blocked", description: "The feed description is long enough to summarise. ".repeat(4) },
+    article: { headline: "Headline", url: "https://news.example/blocked", description: "The feed description is long enough to summarise. ".repeat(12) },
     summarizer, fetchImpl,
   });
   assert.equal(fromFeed.source, "feed");
@@ -48,7 +49,7 @@ test("reads the article and asks the local model for a summary; uses the feed te
   const nothing = await summarizeStory({
     article: { headline: "Headline", url: "https://news.example/blocked", description: "Too short." }, summarizer, fetchImpl,
   });
-  assert.deepEqual(nothing, { summary: "", source: "none" });
+  assert.deepEqual(nothing, { summary: "", source: "none", paragraphs: 0 });
 });
 
 test("summaries that stop mid-sentence are cut back to the last full sentence", async () => {
@@ -70,4 +71,32 @@ test("paragraphs are cleaned, split on blank lines, capped at six and joined wit
     cleanParagraphs(["First paragraph is a complete sentence here.\n\nThe second paragraph also ends properly here.", "#tags only"]),
     "First paragraph is a complete sentence here.\n\nThe second paragraph also ends properly here.",
   );
+});
+
+test("asks again when the model gives fewer than 4 paragraphs, and keeps complete paragraphs from a cut-off answer", async () => {
+  const sentence = (n) => `Paragraph ${n} is a complete sentence with enough words in it.`;
+  const answers = [
+    JSON.stringify({ paragraphs: [sentence(1), sentence(2)] }), // too few
+    `{"paragraphs": ["${sentence(1)}", "${sentence(2)}", "${sentence(3)}", "${sentence(4)}", "Paragraph 5 was cut off mid`, // cut off
+  ];
+  const prompts = [];
+  const fetchImpl = async (url, options) => {
+    if (!String(url).endsWith("/api/chat")) {
+      return { ok: true, text: async () => `<article>${[1, 2, 3, 4, 5, 6, 7].map(paragraph).join("")}</article>` };
+    }
+    prompts.push(JSON.parse(options.body).messages[0].content);
+    return { ok: true, json: async () => ({ message: { content: answers[prompts.length - 1] } }) };
+  };
+  const summarizer = createOllamaSummarizer({ model: "llama3.2:3b", fetchImpl });
+  const result = await summarizeStory({ article: { headline: "H", url: "https://news.example/a" }, summarizer, fetchImpl });
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /previous answer had only 2 usable paragraph/);
+  assert.equal(result.paragraphs, 4);
+  assert.doesNotMatch(result.summary, /cut off/);
+});
+
+test("fragments that start mid-sentence are dropped", async () => {
+  const { cleanSummary } = await import("../src/summary.js");
+  assert.equal(cleanSummary("aggression by allowing them to take part under their flag and symbols."), "");
+  assert.equal(cleanSummary("\"Quoted openings are fine when they are complete sentences,\" she said."), "\"Quoted openings are fine when they are complete sentences,\" she said.");
 });

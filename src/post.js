@@ -3,7 +3,7 @@ import { countryName, shorten, storyArticle } from "./article.js";
 import { createCard } from "./cards.js";
 import { downloadPhoto, findPhoto, photoProviderConfigured } from "./photos.js";
 import { matchPhoto } from "./matcher.js";
-import { summarizeStory } from "./summary.js";
+import { MIN_PARAGRAPHS, summarizeStory } from "./summary.js";
 import { buildPostCaption, sportPhotoQuery, storyContext } from "./topics.js";
 
 /**
@@ -42,8 +42,31 @@ async function choosePhoto({ story, config, fetchImpl, errors, useAgent }) {
 // preparation already chose is always reused.
 export async function buildPost({
   story, config, store, assetsDirectory, fetchImpl = fetch, rematch = false, useAgent = true,
+  requireLongSummary = false,
 }) {
   const errors = [];
+  // Summary written by the AI from the article (background preparation only; never delays publishing).
+  // (Re)write the summary if there is none yet, or only an older short one.
+  const hasLongSummary = Boolean(story.summary) && story.summary.split(/\n\n+/).length >= MIN_PARAGRAPHS;
+  if (useAgent && config.summarizer && !hasLongSummary) {
+    try {
+      const { summary, paragraphs } = await summarizeStory({ article: storyArticle(story), summarizer: config.summarizer, fetchImpl });
+      if (summary && paragraphs >= MIN_PARAGRAPHS) {
+        story.summary = summary;
+        store.setSummary(story.id, summary);
+      }
+    } catch (error) {
+      errors.push(`Summary for "${story.title}" failed, using the feed description: ${error.message}`);
+    }
+  }
+
+  // With `requireLongSummary`, a story without a 4-6 paragraph summary is not built at all (no photo work),
+  // so the caller can move on to another story.
+  const summaryParagraphs = story.summary ? story.summary.split(/\n\n+/).length : 0;
+  if (requireLongSummary && summaryParagraphs < MIN_PARAGRAPHS) {
+    return { storyId: story.id, summaryOk: false, summaryParagraphs, errors };
+  }
+
   let photo = rematch ? null : story.photo || null;
   let photoBytes = null;
   try {
@@ -56,19 +79,6 @@ export async function buildPost({
   } catch (error) {
     errors.push(`Photo for "${story.title}": ${error.message}`);
     photo = null;
-  }
-
-  // Summary written by the AI from the article (background preparation only; never delays publishing).
-  if (useAgent && config.summarizer && !story.summary) {
-    try {
-      const { summary } = await summarizeStory({ article: storyArticle(story), summarizer: config.summarizer, fetchImpl });
-      if (summary) {
-        story.summary = summary;
-        store.setSummary(story.id, summary);
-      }
-    } catch (error) {
-      errors.push(`Summary for "${story.title}" failed, using the feed description: ${error.message}`);
-    }
   }
 
   const article = storyArticle(story);
@@ -92,5 +102,5 @@ export async function buildPost({
   store.setImagePath(story.id, imagePath);
   if (!story.caption_edited) store.setGeneratedCaption(story.id, caption);
   store.markPrepared(story.id, new Date().toISOString());
-  return { storyId: story.id, imagePath, caption, article, photo, errors };
+  return { storyId: story.id, summaryOk: summaryParagraphs >= MIN_PARAGRAPHS, summaryParagraphs, imagePath, caption, article, photo, errors };
 }

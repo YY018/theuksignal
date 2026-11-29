@@ -6,11 +6,14 @@ const MAX_ARTICLE_CHARS = 6000;
 
 const SUMMARY_SCHEMA = {
   type: "object",
-  properties: { paragraphs: { type: "array", items: { type: "string" }, minItems: 3, maxItems: 6 } },
+  properties: { paragraphs: { type: "array", items: { type: "string" }, minItems: 4, maxItems: 6 } },
   required: ["paragraphs"],
   additionalProperties: false,
 };
 const MAX_PARAGRAPHS = 6;
+export const MIN_PARAGRAPHS = 4; // a description needs at least this many good paragraphs
+const MIN_SOURCE_CHARS = 500; // less source text than this cannot honestly fill 4 paragraphs
+const ATTEMPTS = 3;
 
 function decodeEntities(text) {
   return text
@@ -47,16 +50,17 @@ export async function fetchArticleText(url, fetchImpl = fetch) {
   return extractArticleText(await response.text());
 }
 
-function summaryPrompt(headline, text) {
+function summaryPrompt(headline, text, retryNote = "") {
   return `Write the description for an Instagram news post about this article.
 
-Rules:
-- Write 5 or 6 short paragraphs (at least 3), each 1 to 3 sentences, about 180-280 words in total.
-- Start with what happened, then the key details and who is involved, then the background, and end with what happens next.
-- If the article is short, write fewer paragraphs (but at least 3 if possible) rather than inventing details.
+Rules (follow every one):
+- Write between 4 and 6 paragraphs. Never fewer than 4.
+- Each paragraph is 2 or 3 complete sentences (about 30 to 60 words) and makes sense on its own.
+- Paragraph order: what happened; the key details and who is involved; the background; what happens next.
+- Use only facts stated in the article. If a detail is not in the article, leave it out. Never invent names, numbers, quotes or results.
 - Use your own words; do not copy sentences from the article.
-- Neutral and factual: only facts stated in the article, no opinions, no speculation.
-- No hashtags, no emojis, no links, no headings, and do not repeat the headline word for word.
+- Neutral and factual: no opinions, no speculation, no questions to the reader.
+- No hashtags, no emojis, no links, no headings, and do not repeat the headline word for word.${retryNote}
 
 Headline: ${headline}
 
@@ -65,12 +69,51 @@ ${text}`;
 }
 
 // Tidies one paragraph and cuts it back to its last complete sentence, so a caption never ends
-// mid-sentence if the model stopped early.
+// mid-sentence if the model stopped early. Fragments (starting mid-sentence, too short) are dropped.
 export function cleanSummary(summary) {
   let text = String(summary || "").replace(/\s+/g, " ").replace(/#\S+/g, "").trim().slice(0, 600);
   const lastStop = Math.max(text.lastIndexOf(". "), text.lastIndexOf("! "), text.lastIndexOf("? "));
   if (!/[.!?]["'”’)]?$/.test(text)) text = lastStop > 0 ? text.slice(0, lastStop + 1) : "";
+  if (!/^["'“‘(]?[\p{Lu}\p{N}]/u.test(text)) return ""; // starts mid-sentence: a fragment
   return text.length >= 40 ? text : "";
+}
+
+/**
+ * The paragraphs from the model's JSON answer. If the answer was cut off (output limit), the complete
+ * paragraphs before the cut are still used.
+ */
+export function parseParagraphs(content) {
+  try {
+    return JSON.parse(content || "{}").paragraphs || [];
+  } catch {
+    const list = String(content || "").split(/"paragraphs"\s*:\s*\[/)[1] || "";
+    return [...list.matchAll(/"((?:[^"\\]|\\.)*)"\s*[,\]]/g)].map((match) => {
+      try {
+        return JSON.parse(`"${match[1]}"`);
+      } catch {
+        return "";
+      }
+    });
+  }
+}
+
+const paragraphCount = (summary) => (summary ? summary.split("\n\n").length : 0);
+
+// Asks up to ATTEMPTS times until the answer has at least MIN_PARAGRAPHS good paragraphs; returns the best.
+async function withRetries(ask) {
+  let best = "";
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    const note = attempt === 1 ? "" : `\n- Your previous answer had only ${paragraphCount(best)} usable paragraph(s). Write between 4 and 6 complete paragraphs this time.`;
+    let summary = "";
+    try {
+      summary = cleanParagraphs(parseParagraphs(await ask(note, attempt)));
+    } catch (error) {
+      if (attempt === ATTEMPTS && !best) throw error;
+    }
+    if (paragraphCount(summary) > paragraphCount(best)) best = summary;
+    if (paragraphCount(best) >= MIN_PARAGRAPHS) break;
+  }
+  return best;
 }
 
 /** Cleans the model's paragraphs and joins them with blank lines (the caption's paragraph breaks). */
@@ -88,22 +131,25 @@ export function createOllamaSummarizer({ baseUrl = "http://localhost:11434", mod
   return {
     name: `Ollama (${model})`,
     async summarize({ headline, text }) {
-      const response = await fetchImpl(`${baseUrl.replace(/\/$/, "")}/api/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model,
-          stream: false,
-          format: SUMMARY_SCHEMA,
-          options: { temperature: 0.2, num_predict: 1000, num_ctx: 8192 },
-          keep_alive: "30m",
-          messages: [{ role: "user", content: summaryPrompt(headline, text) }],
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
+      return withRetries(async (retryNote, attempt) => {
+        const response = await fetchImpl(`${baseUrl.replace(/\/$/, "")}/api/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model,
+            stream: false,
+            format: SUMMARY_SCHEMA,
+            // A higher output limit avoids cut-off answers; the repeat penalty stops run-on paragraphs.
+            options: { temperature: attempt === 1 ? 0.2 : 0.4, num_predict: 1600, num_ctx: 8192, repeat_penalty: 1.15 },
+            keep_alive: "30m",
+            messages: [{ role: "user", content: summaryPrompt(headline, text, retryNote) }],
+          }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(`Ollama ${model}: ${body.error || `HTTP ${response.status}`}`);
+        return body.message?.content;
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(`Ollama ${model}: ${body.error || `HTTP ${response.status}`}`);
-      return cleanParagraphs(JSON.parse(body.message?.content || "{}").paragraphs);
     },
   };
 }
@@ -113,17 +159,18 @@ export function createClaudeSummarizer({ apiKey, client = new Anthropic({ apiKey
   return {
     name: "Claude",
     async summarize({ headline, text }) {
-      const response = await client.beta.messages.create({
-        model,
-        max_tokens: 4000,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        output_config: { effort: "low", format: { type: "json_schema", schema: SUMMARY_SCHEMA } },
-        messages: [{ role: "user", content: summaryPrompt(headline, text) }],
+      return withRetries(async (retryNote) => {
+        const response = await client.beta.messages.create({
+          model,
+          max_tokens: 4000,
+          betas: ["server-side-fallback-2026-07-01"],
+          fallbacks: "default",
+          output_config: { effort: "low", format: { type: "json_schema", schema: SUMMARY_SCHEMA } },
+          messages: [{ role: "user", content: summaryPrompt(headline, text, retryNote) }],
+        });
+        if (response.stop_reason === "refusal") throw new Error("Claude declined to summarise.");
+        return response.content.find((block) => block.type === "text")?.text;
       });
-      if (response.stop_reason === "refusal") throw new Error("Claude declined to summarise.");
-      const answer = response.content.find((block) => block.type === "text")?.text;
-      return cleanParagraphs(JSON.parse(answer || "{}").paragraphs);
     },
   };
 }
@@ -147,7 +194,8 @@ export async function summarizeStory({ article, summarizer, fetchImpl = fetch })
     text = article.description;
     source = "feed";
   }
-  if (text.length < 120) return { summary: "", source: "none" };
+  // Too little to work from: 4-6 paragraphs would have to be invented, so there is no summary.
+  if (text.length < MIN_SOURCE_CHARS) return { summary: "", source: "none", paragraphs: 0 };
   const summary = await summarizer.summarize({ headline: article.headline, text });
-  return { summary, source: summary ? source : "none" };
+  return { summary, source: summary ? source : "none", paragraphs: paragraphCount(summary) };
 }

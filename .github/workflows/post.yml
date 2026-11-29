@@ -28,7 +28,7 @@ concurrency:
 jobs:
   post:
     runs-on: ubuntu-latest
-    timeout-minutes: 14 # a run must finish before the next 15-minute check
+    timeout-minutes: 25 # room to try up to 3 stories; overlapping triggers simply queue
     env:
       IG_USER_ID: ${{ secrets.IG_USER_ID }}
       IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}

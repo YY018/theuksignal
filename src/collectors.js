@@ -34,7 +34,7 @@ function isHttpUrl(value) {
 
 // Video/audio programme pages (e.g. BBC iPlayer episodes) are not articles worth summarising.
 function isMediaPage(url) {
-  return /\/(iplayer|sounds|programmes|av|videos?|podcasts?)\//i.test(new URL(url).pathname);
+  return /\/(iplayer|sounds|programmes|av|videos?|podcasts?|live)\//i.test(new URL(url).pathname);
 }
 
 // `feeds` entries are { url, topic } (or bare URL strings); each item remembers its feed's topic.

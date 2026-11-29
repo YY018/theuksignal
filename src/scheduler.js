@@ -112,6 +112,8 @@ export function createAutoPublisher({
   findSlot = getCurrentSlot,
   useAgent = false,
   beforePublish = null, // e.g. upload the image somewhere public before Instagram fetches it
+  requireLongSummary = false, // only post stories with a 4-6 paragraph description
+  maxStoryAttempts = 3,
 }) {
   return async function runCurrentSlot() {
     const currentTime = now();
@@ -127,15 +129,21 @@ export function createAutoPublisher({
       for (const error of refreshResult.errors) console.error(error);
       // Prefer a story whose post was already prepared in the background, so the post goes out on time.
       // An interval slot lists several topics (rotation); the first topic with a fresh story is used.
+      // Candidate stories, topic by topic in rotation order. Live blogs are never posted (they cannot be
+      // summarised reliably).
+      const isLiveBlog = (story) => (story.sources || []).some((source) => /\/live\//.test(source.url || ""));
       let candidates = [];
       for (const track of slot.tracks ?? [slot.track]) {
-        candidates = store.getPostCandidates(track, 3, { region: config.googleTrends?.region });
+        const found = store.getPostCandidates(track, 6, { region: config.googleTrends?.region });
+        for (const story of found.filter(isLiveBlog)) store.setStatus(story.id, "skipped");
+        candidates = found.filter((story) => !isLiveBlog(story));
         if (candidates.length) {
           slot.track = track;
           break;
         }
       }
-      const story = candidates.find((candidate) => candidate.prepared_at) ?? candidates[0];
+      candidates = [...candidates.filter((candidate) => candidate.prepared_at), ...candidates.filter((candidate) => !candidate.prepared_at)];
+      let story = candidates[0];
       if (!story) {
         const detail = refreshResult.errors.join("; ") || "No fresh story was available for this source.";
         store.updateScheduleSlot(slot.key, { status: "waiting", error: detail }, now().toISOString());
@@ -143,10 +151,29 @@ export function createAutoPublisher({
         return { status: "waiting", slot, errors: refreshResult.errors };
       }
 
-      store.setStatus(story.id, "publishing");
-      store.updateScheduleSlot(slot.key, { status: "publishing", storyId: story.id }, now().toISOString());
+      // With requireLongSummary (GitHub runs), a story whose 4-6 paragraph description cannot be written is
+      // skipped and the next candidate is tried (up to maxStoryAttempts).
+      let post = null;
+      for (const candidate of candidates.slice(0, requireLongSummary ? maxStoryAttempts : 1)) {
+        story = candidate;
+        store.setStatus(story.id, "publishing");
+        store.updateScheduleSlot(slot.key, { status: "publishing", storyId: story.id }, now().toISOString());
+        try {
+          post = await build({ story, config, store, assetsDirectory, useAgent, requireLongSummary });
+        } catch (error) {
+          store.setStatus(story.id, "needs_review");
+          throw error;
+        }
+        if (!requireLongSummary || post.summaryOk !== false) break;
+        console.warn(`Skipping "${story.title}": only ${post.summaryParagraphs} good paragraph(s), at least 4 needed.`);
+        store.setStatus(story.id, "skipped");
+        post = null;
+      }
+      if (!post) {
+        store.updateScheduleSlot(slot.key, { status: "waiting", error: "No story got a 4-6 paragraph description." }, now().toISOString());
+        return { status: "waiting", slot, errors: ["No story got a 4-6 paragraph description."] };
+      }
       try {
-        const post = await build({ story, config, store, assetsDirectory, useAgent });
         if (beforePublish) await beforePublish(post);
         for (const error of post.errors) console.warn(error);
         const mediaId = await publish({ imagePath: post.imagePath, caption: post.caption, config });

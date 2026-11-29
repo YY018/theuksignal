@@ -190,3 +190,43 @@ test("an interval run works against the real database (slot record, posting stat
   assert.equal(store.postingStats().postedLast24h, 1);
   assert.equal(store.getScheduleSlot("interval-2026-11-29T12:00").track, "football");
 });
+
+test("GitHub runs skip live blogs and stories without a 4-6 paragraph description, then post the next story", async () => {
+  const statuses = new Map();
+  const built = [];
+  const run = createAutoPublisher({
+    config: { scheduleTimeZone: "Europe/London" },
+    store: {
+      startScheduleSlot() { return true; },
+      getScheduleSlot() { return { status: "publishing" }; },
+      updateScheduleSlot() {},
+      getPostCandidates() {
+        return [
+          { id: "live", title: "Match – live", sources: [{ url: "https://www.bbc.co.uk/sport/football/live/abc" }] },
+          { id: "short", title: "Short story", sources: [{ url: "https://news.example/short" }] },
+          { id: "good", title: "Good story", sources: [{ url: "https://news.example/good" }] },
+        ];
+      },
+      setStatus(id, status) { statuses.set(id, status); },
+      setPublished(id) { statuses.set(id, "published"); },
+    },
+    assetsDirectory: "unused",
+    findSlot: () => ({ key: "k", track: "football" }),
+    refresh: async () => ({ errors: [] }),
+    requireLongSummary: true,
+    build: async ({ story, requireLongSummary }) => {
+      built.push(story.id);
+      assert.equal(requireLongSummary, true);
+      return story.id === "short"
+        ? { storyId: story.id, summaryOk: false, summaryParagraphs: 1, errors: [] }
+        : { storyId: story.id, summaryOk: true, summaryParagraphs: 5, imagePath: "/assets/x.jpg", caption: "c", errors: [] };
+    },
+    publish: async () => "media-1",
+  });
+  const result = await run();
+  assert.equal(result.storyId, "good");
+  assert.deepEqual(built, ["short", "good"]); // the live blog is never built
+  assert.equal(statuses.get("live"), "skipped");
+  assert.equal(statuses.get("short"), "skipped");
+  assert.equal(statuses.get("good"), "published");
+});

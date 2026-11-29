@@ -131,6 +131,7 @@ try {
         return decision.due ? decision : null;
       },
       useAgent: true,
+      requireLongSummary: true,
       beforePublish: async (post) => {
         const name = path.basename(post.imagePath);
         await replaceBranchFiles({
