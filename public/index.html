@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daily Signal — Instagram review queue</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <meta name="theme-color" content="#10131d">
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10131d; color: #edf0f7; }
+    body { max-width: 1000px; margin: 0 auto; padding: 28px 18px 60px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    h1 { margin: 0; font-size: 1.7rem; }
+    button { border: 0; border-radius: 8px; padding: 10px 14px; cursor: pointer; color: white; background: #7354d6; font-weight: 650; }
+    button:disabled { opacity: .5; cursor: wait; }
+    input { background: #1b2030; border: 1px solid #444d68; color: white; border-radius: 7px; padding: 10px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 20px 0; }
+    .hint, #message { color: #bbc3d7; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(285px, 1fr)); gap: 16px; }
+    article { background: #1a1f2e; border: 1px solid #2e3549; border-radius: 12px; overflow: hidden; }
+    .placeholder { aspect-ratio: 4 / 5; display: grid; place-items: center; color: #8c93a8; background: #29233a; font-size: .9rem; }
+    article img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; background: #29233a; }
+    select { background: #1b2030; border: 1px solid #444d68; color: white; border-radius: 7px; padding: 10px; }
+    [hidden] { display: none !important; }
+    #next-post { background: #1a1f2e; border: 1px solid #2e3549; border-radius: 12px; padding: 16px; margin: 0 0 24px; }
+    #next-post h2 { margin: 0 0 4px; }
+    .post-preview { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+    .post-preview img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 10px; background: #29233a; }
+    .post-preview pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .9rem; color: #cfd5e6; background: #111522; border-radius: 8px; padding: 12px; }
+    @media (max-width: 700px) { .post-preview { grid-template-columns: 1fr; } }
+    .content { padding: 14px; }
+    .meta { color: #b6a7ff; font-size: .85rem; display: flex; justify-content: space-between; }
+    h2 { font-size: 1.13rem; margin: 10px 0; }
+    .sources { margin: 10px 0; padding-left: 18px; font-size: .86rem; }
+    a { color: #9dc9ff; overflow-wrap: anywhere; }
+    textarea { box-sizing: border-box; width: 100%; min-height: 120px; resize: vertical; border-radius: 7px; padding: 9px; color: #edf0f7; background: #111522; border: 1px solid #444d68; }
+    .actions { display: flex; gap: 8px; margin-top: 12px; }
+    .status { color: #b9dfbd; }
+    .error { color: #ff9a9a; }
+    @media (max-width: 540px) { body { padding: 18px 12px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Daily Signal</h1>
+    <button id="refresh">Refresh trends</button>
+  </header>
+  <p class="hint">Six posts a day (UK time): 08:00 UK politics, 10:00 Football, 12:00 Trending in the UK, 14:00 EU &amp; Russia, 17:00 Scotland &amp; Ireland (culture, festivals, politics), 20:00 Tech. Each post is one story: a stock photo with the headline, plus a caption with a short description, hashtags, and credit and a link to the original article.</p>
+  <p id="schedule-status" class="hint" role="status">Checking publishing setup…</p>
+  <p id="photo-status" class="hint"></p>
+  <div class="toolbar">
+    <input id="token" type="password" placeholder="Dashboard token" autocomplete="off" aria-label="Dashboard token">
+    <button id="save-token">Connect</button>
+    <span id="message" role="status"></span>
+  </div>
+  <section id="next-post" aria-labelledby="next-post-title">
+    <h2 id="next-post-title">Next post</h2>
+    <p class="hint">Preview what the next scheduled slot will publish. Use Approve and Publish on a story below to post one yourself.</p>
+    <div class="toolbar">
+      <select id="track" aria-label="Post source">
+        <option value="uk_politics">08:00 UK politics</option>
+        <option value="football">10:00 Football</option>
+        <option value="google_trends">12:00 Trending in the UK</option>
+        <option value="europe">14:00 EU &amp; Russia</option>
+        <option value="celtic">17:00 Scotland &amp; Ireland</option>
+        <option value="tech">20:00 Tech</option>
+      </select>
+      <label class="hint" for="country">Google Trends country</label>
+      <select id="country" aria-label="Google Trends country"></select>
+      <button id="preview">Preview next post</button>
+    </div>
+    <div id="post-preview" class="post-preview" hidden>
+      <img id="post-image" alt="">
+      <pre id="post-caption"></pre>
+    </div>
+  </section>
+  <main id="stories" class="grid"></main>
+  <script>
+    const tokenInput = document.querySelector("#token");
+    const message = document.querySelector("#message");
+    const grid = document.querySelector("#stories");
+    tokenInput.value = localStorage.getItem("dashboard-token") || "";
+
+    async function api(url, options = {}) {
+      const response = await fetch(url, {
+        ...options,
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("dashboard-token") || ""}`, ...options.headers },
+      });
+      const text = await response.text();
+      let body;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        throw new Error(`Server returned a non-JSON reply for ${url} (HTTP ${response.status}). If you just updated the code, restart the server.`);
+      }
+      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      return body;
+    }
+    function safe(value) {
+      return String(value || "").replace(/[&<>"']/g, (char) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      })[char]);
+    }
+    function render(stories) {
+      grid.innerHTML = stories.map((story) => `
+        <article>
+          ${story.image_path ? `<img src="${safe(story.image_path)}" alt="Post image: ${safe(story.title)}">` : `<div class="placeholder">Post image not made yet</div>`}
+          <div class="content">
+            <div class="meta"><span>${safe(story.category)}</span><span>Signal ${Number(story.score).toFixed(1)}</span></div>
+            <h2>${safe(story.title)}</h2>
+            <p class="status">Status: ${safe(story.status)}${story.prepared_at ? " · post ready" : ""}</p>
+            ${story.photo?.reason ? `<p class="hint">${story.photo.none ? "No photo used" : "Photo pick"}: ${safe(story.photo.reason)}</p>` : ""}
+            <ul class="sources">${story.sources.map((source) => `<li><a href="${safe(source.url)}" target="_blank" rel="noopener noreferrer">${safe(source.name)}</a></li>`).join("")}</ul>
+            ${story.status !== "published" ? `<label>Caption<textarea data-caption="${safe(story.id)}" maxlength="2200">${safe(story.caption)}</textarea></label><div class="actions"><button data-action="save-caption" data-id="${safe(story.id)}">Save caption</button><button data-action="rematch" data-id="${safe(story.id)}">Find a new photo</button></div>` : ""}
+            <div class="actions">
+              ${story.status === "draft" ? `<button data-action="approve" data-id="${safe(story.id)}">Approve</button>` : ""}
+              ${story.status === "needs_review" ? `<button data-action="approve" data-id="${safe(story.id)}">Review and approve</button>` : ""}
+              ${story.status === "approved" ? `<button data-action="publish" data-id="${safe(story.id)}">Publish to Instagram</button>` : ""}
+            </div>
+          </div>
+        </article>`).join("");
+    }
+    async function loadSettings() {
+      const { googleTrendsRegion, countries } = await api("/api/settings");
+      const select = document.querySelector("#country");
+      select.innerHTML = Object.entries(countries).map(([code, name]) =>
+        `<option value="${safe(code)}"${code === googleTrendsRegion ? " selected" : ""}>${safe(name)}</option>`).join("");
+    }
+    async function load() {
+      try {
+        await loadSettings();
+        const [{ stories }, { schedule }] = await Promise.all([
+          api("/api/stories"),
+          api("/api/status"),
+        ]);
+        render(stories);
+        message.textContent = `${stories.length} stories in the queue.`;
+        message.className = "";
+        const missing = [];
+        if (!schedule.xTrendsConfigured) missing.push("X API token");
+        if (!schedule.photosConfigured) missing.push("Pixabay API key (for post photos)");
+        document.querySelector("#photo-status").textContent = schedule.photoAgent
+          ? `Photos are picked by ${schedule.photoAgent}: it reads the story, writes searches and compares candidates.`
+          : "Photos are matched by keywords. Set OLLAMA_TEXT_MODEL (local) or ANTHROPIC_API_KEY in .env to let an AI pick them.";
+        if (schedule.preparingPosts) watchPreparation();
+        if (!schedule.instagramConfigured) missing.push("Instagram API credentials and public HTTPS image URL");
+        document.querySelector("#schedule-status").textContent = missing.length
+          ? `Schedule is set for Europe/London; add ${missing.join(" and ")} before automatic publishing can work.`
+          : `Publishing is configured: ${schedule.slots.length} posts a day (${schedule.timeZone}); images served at ${schedule.publicBaseUrl}; Google Trends region: ${schedule.googleTrendsRegion}.`;
+      } catch (error) {
+        message.textContent = error.message;
+        message.className = "error";
+      }
+    }
+    document.querySelector("#save-token").addEventListener("click", () => {
+      localStorage.setItem("dashboard-token", tokenInput.value);
+      load();
+    });
+    // Polls the server while it prepares photos/images for the top stories, then reloads the queue.
+    let watching = false;
+    async function watchPreparation() {
+      if (watching) return;
+      watching = true;
+      message.textContent = "Preparing photos and post images for the top stories…";
+      message.className = "";
+      try {
+        for (;;) {
+          await new Promise((resolve) => setTimeout(resolve, 4000));
+          const { schedule } = await api("/api/status");
+          if (!schedule.preparingPosts) break;
+        }
+        watching = false;
+        await load();
+        message.textContent = "Top stories are ready to post.";
+      } catch (error) {
+        watching = false;
+        message.textContent = error.message;
+        message.className = "error";
+      }
+    }
+    document.querySelector("#refresh").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      message.textContent = "Refreshing sources…";
+      message.className = "";
+      try {
+        const result = await api("/api/refresh", { method: "POST" });
+        message.textContent = `${result.newItems} new source items; ${result.errors.length} source errors.`;
+        if (result.errors.length) console.warn("Source errors:", result.errors);
+        render(result.stories);
+        if (result.preparingPosts) watchPreparation();
+      } catch (error) {
+        message.textContent = error.message;
+        message.className = "error";
+      } finally {
+        button.disabled = false;
+      }
+    });
+    function showPost(result) {
+      document.querySelector("#post-preview").hidden = false;
+      const image = document.querySelector("#post-image");
+      image.src = result.imagePath;
+      image.alt = `Post image: ${result.article?.headline || ""}`;
+      document.querySelector("#post-caption").textContent = result.caption;
+      if (result.errors?.length) console.warn("Post warnings:", result.errors);
+    }
+    document.querySelector("#country").addEventListener("change", async (event) => {
+      try {
+        const { googleTrendsRegion, countries } = await api("/api/settings", {
+          method: "PUT",
+          body: JSON.stringify({ googleTrendsRegion: event.currentTarget.value }),
+        });
+        message.textContent = `Google Trends country set to ${countries[googleTrendsRegion]}. Click Refresh trends to fetch its trends.`;
+        message.className = "";
+      } catch (error) {
+        message.textContent = error.message;
+        message.className = "error";
+      }
+    });
+    document.querySelector("#preview").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      message.textContent = "Building the next post (finding a photo)…";
+      message.className = "";
+      try {
+        const result = await api("/api/next-post/preview", {
+          method: "POST",
+          body: JSON.stringify({ track: document.querySelector("#track").value }),
+        });
+        showPost(result);
+        message.textContent = result.errors.length ? result.errors.join("; ") : "Preview ready.";
+        await load();
+      } catch (error) {
+        message.textContent = error.message;
+        message.className = "error";
+      } finally {
+        button.disabled = false;
+      }
+    });
+    grid.addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-action]");
+      if (!button) return;
+      button.disabled = true;
+      try {
+        if (button.dataset.action === "rematch") {
+          message.textContent = "Finding a new photo…";
+          message.className = "";
+          await api(`/api/stories/${encodeURIComponent(button.dataset.id)}/preview`, {
+            method: "POST",
+            body: JSON.stringify({ rematch: true }),
+          });
+          message.textContent = "New photo ready.";
+        } else if (button.dataset.action === "save-caption") {
+          const caption = grid.querySelector(`[data-caption="${CSS.escape(button.dataset.id)}"]`).value;
+          await api(`/api/stories/${encodeURIComponent(button.dataset.id)}/caption`, {
+            method: "PATCH",
+            body: JSON.stringify({ caption }),
+          });
+        } else {
+          await api(`/api/stories/${encodeURIComponent(button.dataset.id)}/${button.dataset.action}`, { method: "POST" });
+        }
+        await load();
+      } catch (error) {
+        message.textContent = error.message;
+        message.className = "error";
+        button.disabled = false;
+      }
+    });
+    if (tokenInput.value) load();
+  </script>
+</body>
+</html>

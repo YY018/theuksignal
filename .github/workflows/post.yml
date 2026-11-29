@@ -1,0 +1,77 @@
+name: Post to Instagram
+
+# Posting slots are in UK time (08:00, 10:00, 12:00, 14:00, 17:00, 20:00). GitHub schedules use UTC and
+# often start late, so this checks twice an hour around every slot in both GMT and BST; the app decides
+# (in UK time) whether a slot is due and never posts the same slot twice.
+on:
+  schedule:
+    - cron: "7,37 7-14,16,17,19,20 * * *"
+  workflow_dispatch:
+    inputs:
+      track:
+        description: "Post this topic now instead of following the clock (uk_politics, football, google_trends, europe, celtic, tech)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Dry run: build the post and upload the image, but do not publish"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write # push the post image ("media" branch) and the database ("state" branch)
+
+concurrency:
+  group: instagram-post
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+      PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+      META_GRAPH_VERSION: v23.0
+      GOOGLE_TRENDS_REGION: GB
+      OLLAMA_TEXT_MODEL: llama3.2:3b
+      OLLAMA_VISION_MODEL: gemma3:4b
+      TRACK_ARGS: ${{ inputs.track && format('--track {0}', inputs.track) || '' }}
+      DRY_RUN_ARG: ${{ inputs.dry_run && '--dry-run' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Is a slot due?
+        id: slot
+        run: node src/run-slot.js --check $TRACK_ARGS
+
+      - name: Restore cached AI models
+        if: steps.slot.outputs.due == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.ollama/models
+          key: ollama-models-llama3.2-3b-gemma3-4b-v1
+
+      - name: Start Ollama (local AI, no API costs)
+        if: steps.slot.outputs.due == 'true'
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama 2>/dev/null || true
+          nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:11434/api/tags >/dev/null && break; sleep 1; done
+          ollama pull "$OLLAMA_TEXT_MODEL"
+          ollama pull "$OLLAMA_VISION_MODEL"
+
+      - name: Post
+        if: steps.slot.outputs.due == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          node src/run-slot.js $TRACK_ARGS $DRY_RUN_ARG
