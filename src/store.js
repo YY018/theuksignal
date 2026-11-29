@@ -45,6 +45,12 @@ export function createStore(databasePath) {
   if (!storyColumns.includes("prepared_at")) db.exec("ALTER TABLE stories ADD COLUMN prepared_at TEXT");
   if (!storyColumns.includes("published_at")) db.exec("ALTER TABLE stories ADD COLUMN published_at TEXT");
   if (!storyColumns.includes("summary")) db.exec("ALTER TABLE stories ADD COLUMN summary TEXT");
+  db.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  // Summary format 2 = 3-6 paragraphs. Clear older short summaries once so they are rewritten.
+  if (db.prepare("SELECT value FROM settings WHERE key = 'summaryFormat'").get()?.value !== "2") {
+    db.exec("UPDATE stories SET summary = NULL WHERE status != 'published'");
+    db.exec("INSERT INTO settings (key, value) VALUES ('summaryFormat', '2') ON CONFLICT(key) DO UPDATE SET value = '2'");
+  }
   if (!storyColumns.includes("caption_edited")) {
     db.exec("ALTER TABLE stories ADD COLUMN caption_edited INTEGER NOT NULL DEFAULT 0");
   }

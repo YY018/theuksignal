@@ -6,10 +6,11 @@ const MAX_ARTICLE_CHARS = 6000;
 
 const SUMMARY_SCHEMA = {
   type: "object",
-  properties: { summary: { type: "string" } },
-  required: ["summary"],
+  properties: { paragraphs: { type: "array", items: { type: "string" }, minItems: 3, maxItems: 6 } },
+  required: ["paragraphs"],
   additionalProperties: false,
 };
+const MAX_PARAGRAPHS = 6;
 
 function decodeEntities(text) {
   return text
@@ -47,13 +48,15 @@ export async function fetchArticleText(url, fetchImpl = fetch) {
 }
 
 function summaryPrompt(headline, text) {
-  return `Summarise this news article for an Instagram caption.
+  return `Write the description for an Instagram news post about this article.
 
 Rules:
-- 2 or 3 sentences, at most 60 words, plain English.
+- Write 5 or 6 short paragraphs (at least 3), each 1 to 3 sentences, about 180-280 words in total.
+- Start with what happened, then the key details and who is involved, then the background, and end with what happens next.
+- If the article is short, write fewer paragraphs (but at least 3 if possible) rather than inventing details.
 - Use your own words; do not copy sentences from the article.
 - Neutral and factual: only facts stated in the article, no opinions, no speculation.
-- No hashtags, no emojis, no links, and do not repeat the headline word for word.
+- No hashtags, no emojis, no links, no headings, and do not repeat the headline word for word.
 
 Headline: ${headline}
 
@@ -61,13 +64,23 @@ Article:
 ${text}`;
 }
 
-// Tidies the model's answer and cuts it back to the last complete sentence, so a caption never ends
+// Tidies one paragraph and cuts it back to its last complete sentence, so a caption never ends
 // mid-sentence if the model stopped early.
 export function cleanSummary(summary) {
   let text = String(summary || "").replace(/\s+/g, " ").replace(/#\S+/g, "").trim().slice(0, 600);
   const lastStop = Math.max(text.lastIndexOf(". "), text.lastIndexOf("! "), text.lastIndexOf("? "));
   if (!/[.!?]["'”’)]?$/.test(text)) text = lastStop > 0 ? text.slice(0, lastStop + 1) : "";
   return text.length >= 40 ? text : "";
+}
+
+/** Cleans the model's paragraphs and joins them with blank lines (the caption's paragraph breaks). */
+export function cleanParagraphs(paragraphs) {
+  const list = (Array.isArray(paragraphs) ? paragraphs : [paragraphs])
+    .flatMap((paragraph) => String(paragraph || "").split(/\n\s*\n/))
+    .map(cleanSummary)
+    .filter(Boolean)
+    .slice(0, MAX_PARAGRAPHS);
+  return list.join("\n\n");
 }
 
 /** Local summariser using an Ollama text model. */
@@ -82,7 +95,7 @@ export function createOllamaSummarizer({ baseUrl = "http://localhost:11434", mod
           model,
           stream: false,
           format: SUMMARY_SCHEMA,
-          options: { temperature: 0.2, num_predict: 400, num_ctx: 8192 },
+          options: { temperature: 0.2, num_predict: 1000, num_ctx: 8192 },
           keep_alive: "30m",
           messages: [{ role: "user", content: summaryPrompt(headline, text) }],
         }),
@@ -90,7 +103,7 @@ export function createOllamaSummarizer({ baseUrl = "http://localhost:11434", mod
       });
       const body = await response.json();
       if (!response.ok) throw new Error(`Ollama ${model}: ${body.error || `HTTP ${response.status}`}`);
-      return cleanSummary(JSON.parse(body.message?.content || "{}").summary);
+      return cleanParagraphs(JSON.parse(body.message?.content || "{}").paragraphs);
     },
   };
 }
@@ -110,7 +123,7 @@ export function createClaudeSummarizer({ apiKey, client = new Anthropic({ apiKey
       });
       if (response.stop_reason === "refusal") throw new Error("Claude declined to summarise.");
       const answer = response.content.find((block) => block.type === "text")?.text;
-      return cleanSummary(JSON.parse(answer || "{}").summary);
+      return cleanParagraphs(JSON.parse(answer || "{}").paragraphs);
     },
   };
 }

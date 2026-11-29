@@ -23,7 +23,7 @@ test("reads the article and asks the local model for a summary; uses the feed te
   const fetchImpl = async (url, options) => {
     if (String(url).endsWith("/api/chat")) {
       prompts.push(JSON.parse(options.body).messages[0].content);
-      return { ok: true, json: async () => ({ message: { content: JSON.stringify({ summary: "A clear two sentence summary of the story. It explains what happened." }) } }) };
+      return { ok: true, json: async () => ({ message: { content: JSON.stringify({ paragraphs: ["A clear two sentence summary of the story. It explains what happened.", "The second paragraph gives the background to the story in one sentence.", "The third paragraph says what is expected to happen next week."] }) } }) };
     }
     if (String(url).includes("blocked")) return { ok: false, status: 403 };
     return { ok: true, text: async () => `<article>${paragraph(1)}${paragraph(2)}${paragraph(3)}</article>` };
@@ -35,6 +35,7 @@ test("reads the article and asks the local model for a summary; uses the feed te
   });
   assert.equal(fromPage.source, "article");
   assert.match(fromPage.summary, /two sentence summary/);
+  assert.equal(fromPage.summary.split("\n\n").length, 3);
   assert.match(prompts[0], /Paragraph 1 of the article/);
 
   const fromFeed = await summarizeStory({
@@ -59,4 +60,14 @@ test("summaries that stop mid-sentence are cut back to the last full sentence", 
   assert.equal(cleanSummary("A complete summary that ends properly with a full stop."), "A complete summary that ends properly with a full stop.");
   assert.equal(cleanSummary("no full stop anywhere in this rather long fragment of text"), "");
   assert.equal(cleanSummary("Tags removed. #news #uk"), "");
+});
+
+test("paragraphs are cleaned, split on blank lines, capped at six and joined with blank lines", async () => {
+  const { cleanParagraphs } = await import("../src/summary.js");
+  const many = Array.from({ length: 8 }, (_, i) => `Paragraph number ${i + 1} has a complete sentence in it.`);
+  assert.equal(cleanParagraphs(many).split("\n\n").length, 6);
+  assert.equal(
+    cleanParagraphs(["First paragraph is a complete sentence here.\n\nThe second paragraph also ends properly here.", "#tags only"]),
+    "First paragraph is a complete sentence here.\n\nThe second paragraph also ends properly here.",
+  );
 });

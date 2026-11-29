@@ -78,7 +78,7 @@ export async function buildPost({
   await createCard({
     id: story.id,
     title: article.headline,
-    description: shorten(story.summary || article.description, 160),
+    description: shorten((story.summary || "").split(/\n\n+/)[0] || article.description, 160),
     sourceName: article.sourceName,
     label: trend?.region ? `Trending in ${countryName(trend.region)}` : "",
     category: story.category,

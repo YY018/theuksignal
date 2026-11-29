@@ -113,3 +113,18 @@ test("a very long summary is shortened so the credit block always survives", () 
   assert.ok(caption.length <= 2200);
   assert.match(caption, /🔗 Full article: https:\/\/bbc\.example\/1$/);
 });
+
+test("a multi-paragraph summary keeps its paragraphs; if too long, whole paragraphs are dropped from the end", () => {
+  const paragraph = (n) => `Paragraph ${n} ${"explains the story in plain words. ".repeat(8)}`.trim();
+  const story = (count) => ({
+    title: "Big story", category: "Politics", summary: Array.from({ length: count }, (_, i) => paragraph(i + 1)).join("\n\n"),
+    sources: [{ kind: "news", name: "BBC News", url: "https://bbc.example/1" }],
+  });
+  const five = buildPostCaption(story(5));
+  assert.match(five, /^Big story\n\nParagraph 1 [^\n]+\n\nParagraph 2 /);
+  assert.match(five, /Paragraph 5 /);
+  const huge = buildPostCaption(story(40));
+  assert.ok(huge.length <= 2200);
+  assert.doesNotMatch(huge, /…/); // trimmed by whole paragraphs, not mid-sentence
+  assert.match(huge, /🔗 Full article: https:\/\/bbc\.example\/1$/);
+});

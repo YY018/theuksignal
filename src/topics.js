@@ -281,6 +281,9 @@ export function buildPostCaption(story, { photo = null, linkInBio = false } = {}
   // Keep the credit block whole at the end; shorten the summary if the caption would be too long.
   const fixed = `${article.headline}\n\n\n\n${hashtags}\n\n${credit}`.length;
   const room = Math.max(0, 2200 - fixed);
-  const body = description.length > room ? `${description.slice(0, Math.max(0, room - 1))}…` : description;
+  const paragraphs = description.split(/\n\n+/);
+  while (paragraphs.length > 1 && paragraphs.join("\n\n").length > room) paragraphs.pop();
+  let body = paragraphs.join("\n\n");
+  if (body.length > room) body = `${body.slice(0, Math.max(0, room - 1))}…`;
   return [article.headline, body, hashtags, credit].filter(Boolean).join("\n\n");
 }
