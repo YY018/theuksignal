@@ -3,3 +3,4 @@ node_modules/
 data/
 public/assets/
 npm-debug.log*
+state/

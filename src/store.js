@@ -269,6 +269,13 @@ export function createStore(databasePath) {
     setPublished(id, mediaId, publishedAt = new Date().toISOString()) {
       setPublished.run(mediaId, publishedAt, id);
     },
+    postingStats(now = new Date()) {
+      const since = new Date(now.getTime() - 86_400_000).toISOString();
+      return {
+        lastPublishedAt: db.prepare("SELECT MAX(published_at) value FROM stories WHERE status = 'published'").get().value,
+        postedLast24h: db.prepare("SELECT COUNT(*) n FROM stories WHERE status = 'published' AND published_at >= ?").get(since).n,
+      };
+    },
     listPublished(limit = 30) {
       return selectPublished.all(limit).map(parse);
     },

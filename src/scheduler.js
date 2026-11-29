@@ -63,6 +63,40 @@ export function findDueSlot(date, timeZone = "Europe/London", graceMinutes = 90)
   };
 }
 
+// Topic order for interval posting (same order as the daily slots).
+export const TRACK_ROTATION = SLOTS.map((slot) => slot.track);
+
+/**
+ * Interval posting ("every N minutes during active hours"), used by GitHub Actions. Returns
+ * { due: false, reason } or { due: true, key, tracks } where `tracks` is the topic rotation starting
+ * after the last posted topic (the run tries them in order until one has a fresh story).
+ */
+export function decideIntervalPost({
+  now, timeZone = "Europe/London", lastPublishedAt = null, lastTrack = null, postedLast24h = 0,
+  intervalMinutes = 15, toleranceMinutes = 2, startHour = 7, endHour = 23, dailyCap = 90,
+}) {
+  const values = zonedParts(now, timeZone);
+  const hour = Number(values.hour);
+  if (hour < startHour || hour >= endHour) {
+    return { due: false, reason: `outside posting hours (${startHour}:00-${endHour}:00 ${timeZone})` };
+  }
+  if (postedLast24h >= dailyCap) return { due: false, reason: `daily cap reached (${postedLast24h}/${dailyCap})` };
+  if (lastPublishedAt) {
+    const minutesSince = (now.getTime() - new Date(lastPublishedAt).getTime()) / 60_000;
+    if (minutesSince < intervalMinutes - toleranceMinutes) {
+      return { due: false, reason: `last post was ${minutesSince.toFixed(0)} minutes ago` };
+    }
+  }
+  const quarter = String(Math.floor(Number(values.minute) / 15) * 15).padStart(2, "0");
+  const start = (TRACK_ROTATION.indexOf(lastTrack) + 1) % TRACK_ROTATION.length;
+  return {
+    due: true,
+    key: `interval-${values.year}-${values.month}-${values.day}T${values.hour}:${quarter}`,
+    tracks: [...TRACK_ROTATION.slice(start), ...TRACK_ROTATION.slice(0, start)],
+    timeZone,
+  };
+}
+
 export function createAutoPublisher({
   config,
   store,
@@ -88,7 +122,15 @@ export function createAutoPublisher({
       const refreshResult = await refresh({ config, store, assetsDirectory });
       for (const error of refreshResult.errors) console.error(error);
       // Prefer a story whose post was already prepared in the background, so the post goes out on time.
-      const candidates = store.getPostCandidates(slot.track, 3, { region: config.googleTrends?.region });
+      // An interval slot lists several topics (rotation); the first topic with a fresh story is used.
+      let candidates = [];
+      for (const track of slot.tracks ?? [slot.track]) {
+        candidates = store.getPostCandidates(track, 3, { region: config.googleTrends?.region });
+        if (candidates.length) {
+          slot.track = track;
+          break;
+        }
+      }
       const story = candidates.find((candidate) => candidate.prepared_at) ?? candidates[0];
       if (!story) {
         const detail = refreshResult.errors.join("; ") || "No fresh story was available for this source.";
@@ -105,6 +147,7 @@ export function createAutoPublisher({
         for (const error of post.errors) console.warn(error);
         const mediaId = await publish({ imagePath: post.imagePath, caption: post.caption, config });
         store.setPublished(story.id, mediaId);
+        store.setSetting?.("lastTrack", slot.track);
         store.updateScheduleSlot(slot.key, {
           status: "published",
           storyId: story.id,

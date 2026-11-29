@@ -106,3 +106,51 @@ test("a scheduled slot prefers a story that was already prepared", async () => {
   assert.equal((await run()).storyId, "ready");
   assert.deepEqual(built, [{ id: "ready", useAgent: false }]);
 });
+
+test("interval posting: every 15 minutes from 07:00 to 23:00 UK, rotating topics, with a daily cap", async () => {
+  const { decideIntervalPost } = await import("../src/scheduler.js");
+  const at = (iso) => new Date(iso); // November: UK time = UTC
+  assert.equal(decideIntervalPost({ now: at("2026-11-29T06:59:00Z") }).due, false);
+  assert.equal(decideIntervalPost({ now: at("2026-11-29T23:00:00Z") }).due, false);
+  const first = decideIntervalPost({ now: at("2026-11-29T07:02:00Z") });
+  assert.equal(first.due, true);
+  assert.equal(first.key, "interval-2026-11-29T07:00");
+  assert.deepEqual(first.tracks, ["uk_politics", "football", "google_trends", "europe", "celtic", "tech"]);
+  // 10 minutes after the last post: wait; 13+ minutes: post (GitHub runs start a little late).
+  assert.equal(decideIntervalPost({ now: at("2026-11-29T12:10:00Z"), lastPublishedAt: "2026-11-29T12:00:00Z" }).due, false);
+  const next = decideIntervalPost({ now: at("2026-11-29T12:13:00Z"), lastPublishedAt: "2026-11-29T12:00:00Z", lastTrack: "europe" });
+  assert.equal(next.due, true);
+  assert.deepEqual(next.tracks, ["celtic", "tech", "uk_politics", "football", "google_trends", "europe"]);
+  assert.match(decideIntervalPost({ now: at("2026-11-29T12:30:00Z"), postedLast24h: 90 }).reason, /daily cap/);
+  // British Summer Time: 06:30 UTC is 07:30 in London.
+  assert.equal(decideIntervalPost({ now: at("2026-07-01T06:30:00Z") }).due, true);
+});
+
+test("an interval run tries topics in rotation order and remembers the one it posted", async () => {
+  const settings = new Map();
+  const asked = [];
+  const run = createAutoPublisher({
+    config: { scheduleTimeZone: "Europe/London" },
+    store: {
+      startScheduleSlot() { return true; },
+      getScheduleSlot() { return { status: "publishing" }; },
+      updateScheduleSlot() {},
+      getPostCandidates(track) {
+        asked.push(track);
+        return track === "football" ? [{ id: "goal" }] : [];
+      },
+      setStatus() {},
+      setPublished() {},
+      setSetting(key, value) { settings.set(key, value); },
+    },
+    assetsDirectory: "unused",
+    findSlot: () => ({ key: "interval-x", tracks: ["celtic", "tech", "football", "europe"] }),
+    refresh: async () => ({ errors: [] }),
+    build: async () => ({ imagePath: "/assets/x.jpg", caption: "c", errors: [] }),
+    publish: async () => "media-1",
+  });
+  const result = await run();
+  assert.equal(result.storyId, "goal");
+  assert.deepEqual(asked, ["celtic", "tech", "football"]);
+  assert.equal(settings.get("lastTrack"), "football");
+});
